@@ -1,5 +1,12 @@
 # Änderungen
 
+## Unreleased
+- **Kompatibilität mit Zotero 11** (`strict_max_version = "11.*"`)
+- **Fix**: DDC-/BC-Picker-Dialoge öffneten unter Zotero 11 leer — Fx153 lädt das `about:blank` des Dialogs bereits fertig, bevor der `DOMContentLoaded`-Listener hängt. Der Dialoginhalt baut jetzt auf `document.readyState` (robust gegen jede Lade-Zeit), und die Picker-Konfiguration wird direkt an `build()` übergeben statt über den legacy `window.arguments`-Mechanismus
+- Bootstrap lädt das Bundle via `loadSubScriptWithOptions(…, { allowUnsafeURL: true })` — Fx153 verweigert `file:`/`jar:`-Subscripts künftig ohne diese Option
+- L10n der Picker wird asynchron vorgeladen und gecacht; kein `formatValueSync` mehr (das sync-Fluent-API wird von Mozilla zurückgefahren)
+- Multi-Window-Rüstzeug für Zotero 11: Menü-/Shortcut-Aktionen arbeiten im Fenster, in dem sie ausgelöst wurden (statt `getMainWindow()`/`getActiveZoteroPane()`)
+
 ## v0.5.2
 - Kompatibilität mit Zotero 10
 

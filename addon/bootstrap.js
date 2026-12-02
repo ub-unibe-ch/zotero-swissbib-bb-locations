@@ -24,7 +24,14 @@ async function startup({ id, version, rootURI }) {
 			//scripts: [rootURI + 'preferences.js'],
 		});
 
-		Services.scriptloader.loadSubScript(rootURI + 'swisscoveryubbernlocations.js');
+		// Zotero 11 (Fx153) refuses file:/jar: subscripts via plain loadSubScript
+		// without allowUnsafeURL (security.allow_unsafe_subscript_loads is slated
+		// for removal). target must be the same bootstrap-sandbox global the plain
+		// call would have used — that's where `var SUL` lives.
+		Services.scriptloader.loadSubScriptWithOptions(rootURI + 'swisscoveryubbernlocations.js', {
+			target: globalThis,
+			allowUnsafeURL: true,
+		});
 
 		SUL.init({ id, version, rootURI });
 		SUL.registerMenu();

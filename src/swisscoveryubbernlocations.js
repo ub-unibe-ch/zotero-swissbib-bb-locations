@@ -99,16 +99,85 @@ SUL = {
   },
 
   _l10n: null,
-  /**
-   * @param {string} key
-   * @param {Record<string, any>} [args]
-   */
-  formatL10n(key, args) {
+  /** key → resolved FTL string; templates keep their { $arg } placeholders */
+  _l10nCache: new Map(),
+  /** All strings the picker dialogs need — warmed once via ensureL10n(). */
+  L10N_KEYS: [
+    "picker-filter-placeholder",
+    "picker-filter-placeholder-freetext",
+    "picker-empty",
+    "picker-add-freetext",
+    "picker-footer-existing-all",
+    "picker-footer-existing-single",
+    "picker-footer-existing-partial",
+    "picker-footer-selected",
+    "picker-footer-empty-placeholder",
+    "picker-hint-legend",
+    "picker-hint-keys",
+    "picker-title-count",
+    "picker-title-items",
+    "picker-title-ddc",
+    "picker-title-bc",
+  ],
+
+  getL10n() {
     if (!SUL._l10n) {
       const win = Zotero.getMainWindow();
-      SUL._l10n = new win.Localization([SUL.ftlFilename], true);
+      // Async mode (no sync flag): formatValueSync is Firefox's deprecated sync
+      // Fluent path — preload via ensureL10n() instead of relying on it.
+      SUL._l10n = new win.Localization([SUL.ftlFilename]);
     }
-    return SUL._l10n.formatValueSync(`zoteroswisscoveryubbernlocations-${key}`, args);
+    return SUL._l10n;
+  },
+
+  /** Fetch all L10N_KEYS into the cache; cheap no-op once warm. */
+  async ensureL10n() {
+    const keys = SUL.L10N_KEYS.filter((key) => !SUL._l10nCache.has(key));
+    if (!keys.length) return;
+    const bundle = SUL.getL10n();
+    const values = await Promise.all(
+      keys.map((key) => bundle.formatValue(`zoteroswisscoveryubbernlocations-${key}`))
+    );
+    keys.forEach((key, i) => SUL._l10nCache.set(key, values[i]));
+  },
+
+  /** Sync accessor over the preloaded cache (call ensureL10n() first). */
+  formatL10n(key) {
+    const value = SUL._l10nCache.get(key);
+    if (value === undefined) SUL.log(`l10n cache miss: ${key}`);
+    return value === undefined ? key : value;
+  },
+
+  /** Sync template access: interpolates { $arg } placeholders from `values`. */
+  formatL10nTemplate(key, values) {
+    const template = SUL.formatL10n(key);
+    return template.replace(/\{\s*\$(\w+)\s*\}/g, (m, name) =>
+      values && values[name] !== undefined ? values[name] : m
+    );
+  },
+
+  /** Window a menu/shortcut event originated from; menu clicks live in the
+   * window the user acted in, which Zotero 11 may not count as "main". */
+  winFromEvent(event) {
+    try {
+      const win = event?.target?.ownerDocument?.defaultView;
+      return win || Zotero.getMainWindow();
+    } catch (e) {
+      return Zotero.getMainWindow();
+    }
+  },
+
+  /** ZoteroPane for the window the action was triggered in. Zotero 11 can have
+   * several main windows (and windows without a library view), so the active
+   * pane is only a fallback, not the source of truth. */
+  resolveZoteroPane(win) {
+    const pane = (win && win.ZoteroPane) || Zotero.getActiveZoteroPane?.();
+    if (!pane) return null;
+    if (Zotero.platformMajorVersion >= 11 && !pane.libraryView) {
+      // Window without a library view (e.g. reader-only window): no items there.
+      return Zotero.getActiveZoteroPane?.() || null;
+    }
+    return pane;
   },
 
   registerMenu() {
@@ -125,28 +194,28 @@ SUL = {
             {
               menuType: "menuitem",
               l10nID: "zoteroswisscoveryubbernlocations-itemmenu-locationlookup",
-              onCommand: () => SUL.locationLookup.LocationLookup(),
+              onCommand: (event) => SUL.locationLookup.LocationLookup({ win: SUL.winFromEvent(event) }),
             },
             {
               menuType: "menuitem",
               l10nID: "zoteroswisscoveryubbernlocations-itemmenu-orderNoteToAbstract",
-              onCommand: () => SUL.orderNote.addOrderNote(),
+              onCommand: (event) => SUL.orderNote.addOrderNote({ win: SUL.winFromEvent(event) }),
             },
             {
               menuType: "menuitem",
               l10nID: "zoteroswisscoveryubbernlocations-itemmenu-pickDDC",
-              onCommand: () => SUL.ddcPicker.pickAndApply(),
+              onCommand: (event) => SUL.ddcPicker.pickAndApply({ win: SUL.winFromEvent(event) }),
             },
             {
               menuType: "menuitem",
               l10nID: "zoteroswisscoveryubbernlocations-itemmenu-pickBC",
-              onCommand: () => SUL.bcPicker.pickAndApply(),
+              onCommand: (event) => SUL.bcPicker.pickAndApply({ win: SUL.winFromEvent(event) }),
             },
             {
               menuType: "menuitem",
               l10nID: "zoteroswisscoveryubbernlocations-itemmenu-clearOrderNotes",
               onShowing: (event, context) => context.setVisible(Pref.debug),
-              onCommand: () => SUL.orderNote.clearOrderNotes(),
+              onCommand: (event) => SUL.orderNote.clearOrderNotes({ win: SUL.winFromEvent(event) }),
             },
           ],
         },
@@ -204,11 +273,11 @@ SUL = {
       if (ddc && SUL.matchShortcut(ddc, e)) {
         e.preventDefault();
         e.stopPropagation();
-        SUL.ddcPicker.pickAndApply();
+        SUL.ddcPicker.pickAndApply({ win });
       } else if (bc && SUL.matchShortcut(bc, e)) {
         e.preventDefault();
         e.stopPropagation();
-        SUL.bcPicker.pickAndApply();
+        SUL.bcPicker.pickAndApply({ win });
       }
     };
     win.addEventListener("keydown", handler, true);
@@ -230,10 +299,10 @@ SUL = {
   //////////////////////////////////////////////////////////////////
 
   orderNote: {
-    async addOrderNote() {
+    async addOrderNote({ win } = {}) {
       SUL.log("Called addOrderNote from main file");
-      const ZoteroPane = Zotero.getActiveZoteroPane();
-      const selectedItems = ZoteroPane.getSelectedItems();
+      const ZoteroPane = SUL.resolveZoteroPane(win);
+      const selectedItems = ZoteroPane?.getSelectedItems?.() ?? [];
       const items = selectedItems.filter(
         (item) => item.itemTypeID === Zotero.ItemTypes.getID("book")
       );
@@ -267,9 +336,9 @@ SUL = {
       });
     },
 
-    async clearOrderNotes() {
-      const ZoteroPane = Zotero.getActiveZoteroPane();
-      const selectedItems = ZoteroPane.getSelectedItems();
+    async clearOrderNotes({ win } = {}) {
+      const ZoteroPane = SUL.resolveZoteroPane(win);
+      const selectedItems = ZoteroPane?.getSelectedItems?.() ?? [];
       const items = selectedItems.filter(
         (item) => item.itemTypeID === Zotero.ItemTypes.getID("book")
       );
@@ -315,8 +384,34 @@ SUL = {
   //////////////////////////////////////////////////////////////////
 
   picker: {
-    show({ title, entries, groups, allowFreeText, existingCodes, partialCodes, itemCount }) {
-      return new Promise((resolve) => {
+    async show({ win: winOpt, title, entries, groups, allowFreeText, existingCodes, partialCodes, itemCount }) {
+      await SUL.ensureL10n();
+      const win = winOpt || Zotero.getMainWindow();
+      const normalizedGroups = groups || (entries ? [{ label: null, entries }] : []);
+      const items = itemCount || 1;
+      const strings = {
+        filterPlaceholder: SUL.formatL10n(allowFreeText ? "picker-filter-placeholder-freetext" : "picker-filter-placeholder"),
+        empty: SUL.formatL10n("picker-empty"),
+        footerExisting: SUL.formatL10n(items > 1 ? "picker-footer-existing-all" : "picker-footer-existing-single"),
+        footerExistingPartial: SUL.formatL10n("picker-footer-existing-partial"),
+        footerSelected: SUL.formatL10n("picker-footer-selected"),
+        footerEmptyPlaceholder: SUL.formatL10n("picker-footer-empty-placeholder"),
+        hintLegend: SUL.formatL10n("picker-hint-legend"),
+        hintKeys: SUL.formatL10n("picker-hint-keys"),
+        addFreetext: (/** @type {string} */ q) => SUL.formatL10nTemplate("picker-add-freetext", { query: q }),
+        titleCount: (/** @type {number} */ n) => SUL.formatL10nTemplate("picker-title-count", { count: n }),
+      };
+      const io = {
+        title,
+        groups: normalizedGroups,
+        allowFreeText: !!allowFreeText,
+        existingCodes: existingCodes || new Set(),
+        partialCodes: partialCodes || new Set(),
+        itemCount: items,
+        strings,
+        result: null,
+      };
+      return await new Promise((resolve) => {
         let resolved = false;
         const safeResolve = (val) => {
           if (resolved) return;
@@ -324,54 +419,46 @@ SUL = {
           debug(`[SUL picker] resolve: ${JSON.stringify(val)}`);
           resolve(val);
         };
-        const win = Zotero.getMainWindow();
-        const normalizedGroups = groups || (entries ? [{ label: null, entries }] : []);
-        const fmt = SUL.formatL10n;
-        const items = itemCount || 1;
-        const strings = {
-          filterPlaceholder: fmt(allowFreeText ? "picker-filter-placeholder-freetext" : "picker-filter-placeholder"),
-          empty: fmt("picker-empty"),
-          footerExisting: fmt(items > 1 ? "picker-footer-existing-all" : "picker-footer-existing-single"),
-          footerExistingPartial: fmt("picker-footer-existing-partial"),
-          footerSelected: fmt("picker-footer-selected"),
-          footerEmptyPlaceholder: fmt("picker-footer-empty-placeholder"),
-          hintLegend: fmt("picker-hint-legend"),
-          hintKeys: fmt("picker-hint-keys"),
-          addFreetext: (/** @type {string} */ q) => fmt("picker-add-freetext", { query: q }),
-          titleCount: (/** @type {number} */ n) => fmt("picker-title-count", { count: n }),
-        };
-        const io = {
-          title,
-          groups: normalizedGroups,
-          allowFreeText: !!allowFreeText,
-          existingCodes: existingCodes || new Set(),
-          partialCodes: partialCodes || new Set(),
-          itemCount: items,
-          strings,
-          result: null,
-        };
         const dialog = win.openDialog(
           "about:blank",
           "sul-picker",
           "centerscreen,resizable=yes,dependent=yes,width=420,height=500",
-          io,
         );
         dialog.addEventListener(
-          "DOMContentLoaded",
+          "unload",
           () => {
-            debug(`[SUL picker] DOMContentLoaded`);
-            SUL.picker.build(dialog, safeResolve);
-            dialog.addEventListener(
-              "unload",
-              () => {
-                debug(`[SUL picker] unload (safety net)`);
-                safeResolve(null);
-              },
-              { once: true },
-            );
+            debug(`[SUL picker] unload (safety net)`);
+            safeResolve(null);
           },
           { once: true },
         );
+        // Zotero 11 (Fx153) finishes loading about:blank before openDialog()
+        // returns, so a DOMContentLoaded listener attached afterwards can miss
+        // the event entirely (empty dialog, ever-pending promise). Poll
+        // readyState instead — immune to any load timing.
+        let attempts = 0;
+        const tryBuild = () => {
+          if (resolved) return;
+          if (dialog.closed) { safeResolve(null); return; }
+          if (dialog.document?.readyState === "complete") {
+            debug(`[SUL picker] document ready, building`);
+            try {
+              SUL.picker.build(dialog, io, safeResolve);
+            } catch (err) {
+              debug(`[SUL picker] build failed: ${err}`);
+              safeResolve(null);
+              try { dialog.close(); } catch (e) {}
+            }
+            return;
+          }
+          if (++attempts > 500) {
+            debug(`[SUL picker] document never reached readyState=complete`);
+            safeResolve(null);
+            return;
+          }
+          win.setTimeout(tryBuild, 20);
+        };
+        win.setTimeout(tryBuild, 0);
       });
     },
 
@@ -446,8 +533,7 @@ SUL = {
       };
     },
 
-    build(dialog, safeResolve) {
-      const io = dialog.arguments[0];
+    build(dialog, io, safeResolve) {
       const doc = dialog.document;
       const baseTitle = io.title || "";
       if (baseTitle) doc.title = baseTitle;
@@ -712,14 +798,16 @@ SUL = {
       return { existing, partial };
     },
 
-    async pickAndApply({ prefix, titleSingular, titlePlural, groups, allowFreeText }) {
-      const items = Zotero.getActiveZoteroPane().getSelectedItems();
+    async pickAndApply({ win, prefix, titleSingular, titlePlural, groups, allowFreeText }) {
+      await SUL.ensureL10n();
+      const items = SUL.resolveZoteroPane(win)?.getSelectedItems?.() ?? [];
       if (!items.length) return;
       const { existing, partial } = SUL.picker.collectExistingCodes(items, prefix);
       const title = items.length === 1
         ? titleSingular
-        : `${titlePlural} ${SUL.formatL10n("picker-title-items", { count: items.length })}`;
+        : `${titlePlural} ${SUL.formatL10nTemplate("picker-title-items", { count: items.length })}`;
       const choices = await SUL.picker.show({
+        win,
         title,
         groups,
         allowFreeText: !!allowFreeText,
@@ -746,9 +834,11 @@ SUL = {
 
   ddcPicker: {
     ...ddcData,
-    pickAndApply() {
+    async pickAndApply(opts) {
+      await SUL.ensureL10n();
       const title = SUL.formatL10n("picker-title-ddc");
       return SUL.picker.pickAndApply({
+        ...opts,
         prefix: "DDC ",
         titleSingular: title,
         titlePlural: title,
@@ -765,9 +855,11 @@ SUL = {
 
   bcPicker: {
     ...bcData,
-    pickAndApply() {
+    async pickAndApply(opts) {
+      await SUL.ensureL10n();
       const title = SUL.formatL10n("picker-title-bc");
       return SUL.picker.pickAndApply({
+        ...opts,
         prefix: "BC ",
         titleSingular: title,
         titlePlural: title,
@@ -784,9 +876,9 @@ SUL = {
   //////////////////////////////////////////////////////////////////
 
   locationLookup: {
-    async LocationLookup() {
-      const ZoteroPane = Zotero.getActiveZoteroPane();
-      const selectedItems = ZoteroPane.getSelectedItems();
+    async LocationLookup({ win } = {}) {
+      const ZoteroPane = SUL.resolveZoteroPane(win);
+      const selectedItems = ZoteroPane?.getSelectedItems?.() ?? [];
       const itemsToProcess = selectedItems.filter(
         (item) => item.itemTypeID === Zotero.ItemTypes.getID("book")
       );
