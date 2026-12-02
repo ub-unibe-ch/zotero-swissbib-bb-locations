@@ -1,6 +1,7 @@
 # Änderungen
 
 ## Unreleased
+- **Breaking**: Zotero 10 und älter werden nicht mehr unterstützt — Voraussetzung ist Zotero 11 (`strict_min_version = "11.0"`). Installationen auf Zotero 10 bleiben automatisch auf v0.5.2 stehen (das Update wird wegen der Versionsgrenze nicht angeboten)
 - **Kompatibilität mit Zotero 11** (`strict_max_version = "11.*"`)
 - **Fix**: DDC-/BC-Picker-Dialoge öffneten unter Zotero 11 leer — Fx153 lädt das `about:blank` des Dialogs bereits fertig, bevor der `DOMContentLoaded`-Listener hängt. Der Dialoginhalt baut jetzt auf `document.readyState` (robust gegen jede Lade-Zeit), und die Picker-Konfiguration wird direkt an `build()` übergeben statt über den legacy `window.arguments`-Mechanismus
 - Bootstrap lädt das Bundle via `loadSubScriptWithOptions(…, { allowUnsafeURL: true })` — Fx153 verweigert `file:`/`jar:`-Subscripts künftig ohne diese Option

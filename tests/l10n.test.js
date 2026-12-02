@@ -44,16 +44,14 @@ describe("SUL Plugin - l10n cache/template + Zotero-11 multi-window helpers", ()
   });
 
   test("resolveZoteroPane prefers the window the action came from", () => {
-    const winPane = { getSelectedItems: () => ["win-items"] };
+    const winPane = { libraryView: {}, getSelectedItems: () => ["win-items"] };
     const win = { ZoteroPane: winPane };
-    global.Zotero.platformMajorVersion = 10;
     expect(SUL.resolveZoteroPane(win)).toBe(winPane);
   });
 
-  test("resolveZoteroPane falls back to the active pane on z11 windows without a library view", () => {
+  test("resolveZoteroPane falls back to the active pane for windows without a library view", () => {
     const activePane = { getSelectedItems: () => ["active"] };
     global.Zotero.getActiveZoteroPane = () => activePane;
-    global.Zotero.platformMajorVersion = 11;
     // reader-only window: ZoteroPane without libraryView
     expect(SUL.resolveZoteroPane({ ZoteroPane: {} })).toBe(activePane);
     // a window WITH a library view is used directly

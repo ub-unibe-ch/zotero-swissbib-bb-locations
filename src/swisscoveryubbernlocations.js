@@ -173,8 +173,9 @@ SUL = {
   resolveZoteroPane(win) {
     const pane = (win && win.ZoteroPane) || Zotero.getActiveZoteroPane?.();
     if (!pane) return null;
-    if (Zotero.platformMajorVersion >= 11 && !pane.libraryView) {
-      // Window without a library view (e.g. reader-only window): no items there.
+    if (!pane.libraryView) {
+      // Window without a library view (e.g. reader-only window): no items
+      // there. Zotero.getActiveZoteroPane() always returns a pane with one.
       return Zotero.getActiveZoteroPane?.() || null;
     }
     return pane;

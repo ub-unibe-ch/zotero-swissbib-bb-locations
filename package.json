@@ -24,6 +24,7 @@
     
     "scripts": {
         "start": "zotero-plugin serve",
+        "startstable": "node scripts/start-stable.mjs",
         "startbeta": "node scripts/start-beta.mjs",
         "build": "zotero-plugin build",
         "release": "zotero-plugin release",
